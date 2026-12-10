@@ -58,6 +58,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -89,7 +91,9 @@ import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.text.Collator
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.max
@@ -262,7 +266,8 @@ enum class LucideIcon {
     SLIDERS,
     TRASH,
     ROTATE_CCW,
-    CLOUD_DOWNLOAD
+    CLOUD_DOWNLOAD,
+    ARROW_LEFT
 }
 
 class LucideDrawable(
@@ -587,6 +592,16 @@ class LucideDrawable(
                 canvas.drawLine(12f, 11.5f, 12f, 20f, strokePaint)
                 val arr = Path().apply { moveTo(9.2f, 17.2f); lineTo(12f, 20f); lineTo(14.8f, 17.2f) }
                 canvas.drawPath(arr, strokePaint)
+            }
+
+            LucideIcon.ARROW_LEFT -> {
+                canvas.drawLine(19f, 12f, 5f, 12f, strokePaint)
+                val head = Path().apply {
+                    moveTo(12f, 19f)
+                    lineTo(5f, 12f)
+                    lineTo(12f, 5f)
+                }
+                canvas.drawPath(head, strokePaint)
             }
         }
         canvas.restore()
@@ -2877,6 +2892,286 @@ class QueueAdapter(
     override fun getItemCount(): Int = entries.size
 }
 
+enum class SearchItemState {
+    READY,
+    QUEUED,
+    EXISTS
+}
+
+data class SearchResultItem(
+    val videoId: String,
+    val title: String,
+    val channel: String,
+    val duration: String,
+    val url: String,
+    var state: SearchItemState = SearchItemState.READY
+)
+
+class SearchResultAdapter(
+    private val dp: (Float) -> Float,
+    private val onDownloadClick: (Int, SearchResultItem) -> Unit
+) : RecyclerView.Adapter<SearchResultAdapter.SearchVH>() {
+
+    private var items: List<SearchResultItem> = emptyList()
+    private val thumbCache = ConcurrentHashMap<String, Bitmap>()
+    private val loadingIds = ConcurrentHashMap.newKeySet<String>()
+    private val thumbExecutor = Executors.newFixedThreadPool(3)
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    fun submitList(newItems: List<SearchResultItem>) {
+        items = newItems
+        notifyDataSetChanged()
+    }
+
+    fun markQueued(position: Int) {
+        if (position in items.indices) {
+            items[position].state = SearchItemState.QUEUED
+            notifyItemChanged(position)
+        }
+    }
+
+    fun shutdown() {
+        thumbExecutor.shutdownNow()
+    }
+
+    inner class SearchVH(
+        val root: LinearLayout,
+        val ivThumb: ImageView,
+        val ivPlaceholder: ImageView,
+        val tvTitle: TextView,
+        val tvSubtitle: TextView,
+        val btnAction: LinearLayout,
+        val ivActionIcon: ImageView,
+        val tvActionLabel: TextView
+    ) : RecyclerView.ViewHolder(root)
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): SearchVH {
+        val ctx = parent.context
+        val root = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = RecyclerView.LayoutParams(
+                RecyclerView.LayoutParams.MATCH_PARENT,
+                RecyclerView.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(8f).toInt()
+            }
+            setPadding(dp(10f).toInt(), dp(10f).toInt(), dp(10f).toInt(), dp(10f).toInt())
+            background = GradientDrawable().apply {
+                setColor(AppColors.BG_CARD)
+                cornerRadius = dp(14f)
+                setStroke(dp(1f).toInt(), AppColors.BORDER_SUBTLE)
+            }
+        }
+
+        val thumbFrame = FrameLayout(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(56f).toInt(), dp(56f).toInt())
+            background = GradientDrawable().apply {
+                setColor(AppColors.BG_ELEVATED)
+                cornerRadius = dp(10f)
+            }
+        }
+
+        val ivPlaceholder = ImageView(ctx).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(22f).toInt(), dp(22f).toInt(), Gravity.CENTER)
+            setImageDrawable(LucideDrawable(LucideIcon.MUSIC, AppColors.TEXT_DISABLED, 1.8f))
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+        }
+
+        val ivThumb = ImageView(ctx).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = GradientDrawable().apply {
+                setColor(AppColors.BG_ELEVATED)
+                cornerRadius = dp(10f)
+            }
+            clipToOutline = true
+        }
+        thumbFrame.addView(ivPlaceholder)
+        thumbFrame.addView(ivThumb)
+
+        val infoCol = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(12f).toInt()
+                marginEnd = dp(8f).toInt()
+            }
+        }
+
+        val tvTitle = TextView(ctx).apply {
+            textSize = 14f
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setTextColor(AppColors.TEXT_PRIMARY)
+            AppTypography.applyWeight(this, 500)
+        }
+
+        val tvSubtitle = TextView(ctx).apply {
+            textSize = 12f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setTextColor(AppColors.TEXT_SECONDARY)
+            AppTypography.applyWeight(this, 400)
+            AppTypography.applyTabular(this)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(3f).toInt()
+            }
+        }
+        infoCol.addView(tvTitle)
+        infoCol.addView(tvSubtitle)
+
+        val btnAction = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(10f).toInt(), dp(7f).toInt(), dp(10f).toInt(), dp(7f).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val ivActionIcon = ImageView(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(14f).toInt(), dp(14f).toInt()).apply {
+                marginEnd = dp(5f).toInt()
+            }
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+        }
+
+        val tvActionLabel = TextView(ctx).apply {
+            textSize = 12f
+            AppTypography.applyWeight(this, 600)
+        }
+
+        btnAction.addView(ivActionIcon)
+        btnAction.addView(tvActionLabel)
+
+        root.addView(thumbFrame)
+        root.addView(infoCol)
+        root.addView(btnAction)
+        return SearchVH(root, ivThumb, ivPlaceholder, tvTitle, tvSubtitle, btnAction, ivActionIcon, tvActionLabel)
+    }
+
+    override fun onBindViewHolder(holder: SearchVH, position: Int) {
+        val item = items[position]
+        holder.tvTitle.text = item.title
+        AppTypography.applyWeight(holder.tvTitle, 500)
+
+        val meta = buildString {
+            append(item.channel)
+            if (item.duration.isNotBlank()) {
+                append(" • ")
+                append(item.duration)
+            }
+        }
+        holder.tvSubtitle.text = meta
+        AppTypography.applyWeight(holder.tvSubtitle, 400)
+
+        holder.ivThumb.tag = item.videoId
+        val cached = thumbCache[item.videoId]
+        if (cached != null && !cached.isRecycled) {
+            holder.ivThumb.setImageBitmap(cached)
+            holder.ivThumb.visibility = View.VISIBLE
+            holder.ivPlaceholder.visibility = View.GONE
+        } else {
+            holder.ivThumb.setImageDrawable(null)
+            holder.ivThumb.visibility = View.INVISIBLE
+            holder.ivPlaceholder.visibility = View.VISIBLE
+            loadThumbnailAsync(item.videoId, holder.ivThumb, holder.ivPlaceholder)
+        }
+
+        when (item.state) {
+            SearchItemState.READY -> {
+                holder.btnAction.background = GradientDrawable().apply {
+                    setColor(AppColors.ACCENT_GREEN_PILL)
+                    cornerRadius = dp(999f)
+                    setStroke(dp(1f).toInt(), AppColors.ACCENT_GREEN_BORDER)
+                }
+                holder.ivActionIcon.setImageDrawable(LucideDrawable(LucideIcon.DOWNLOAD, AppColors.ACCENT_GREEN, 2.0f))
+                holder.tvActionLabel.text = "İndir"
+                holder.tvActionLabel.setTextColor(AppColors.ACCENT_GREEN)
+            }
+            SearchItemState.QUEUED -> {
+                holder.btnAction.background = GradientDrawable().apply {
+                    setColor(AppColors.ACCENT_GREEN_SOFT)
+                    cornerRadius = dp(999f)
+                }
+                holder.ivActionIcon.setImageDrawable(LucideDrawable(LucideIcon.CHECK_CIRCLE, AppColors.ACCENT_GREEN, 1.9f))
+                holder.tvActionLabel.text = "Eklendi"
+                holder.tvActionLabel.setTextColor(AppColors.ACCENT_GREEN)
+            }
+            SearchItemState.EXISTS -> {
+                holder.btnAction.background = GradientDrawable().apply {
+                    setColor(AppColors.BG_ELEVATED)
+                    cornerRadius = dp(999f)
+                }
+                holder.ivActionIcon.setImageDrawable(LucideDrawable(LucideIcon.SKIP_ITEM, AppColors.TEXT_SECONDARY, 1.9f))
+                holder.tvActionLabel.text = "Mevcut"
+                holder.tvActionLabel.setTextColor(AppColors.TEXT_SECONDARY)
+            }
+        }
+        AppTypography.applyWeight(holder.tvActionLabel, 600)
+
+        val clickHandler = View.OnClickListener {
+            onDownloadClick(holder.bindingAdapterPosition, item)
+        }
+        holder.btnAction.setOnClickListener(clickHandler)
+        holder.root.setOnClickListener(clickHandler)
+    }
+
+    private fun loadThumbnailAsync(videoId: String, imageView: ImageView, placeholder: ImageView) {
+        if (videoId.isBlank() || !loadingIds.add(videoId)) return
+        thumbExecutor.execute {
+            var bmp: Bitmap? = null
+            var conn: HttpURLConnection? = null
+            try {
+                val url = URL("https://i.ytimg.com/vi/$videoId/mqdefault.jpg")
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 6000
+                    requestMethod = "GET"
+                }
+                if (conn.responseCode == 200) {
+                    val bytes = conn.inputStream.use { it.readBytes() }
+                    val opts = BitmapFactory.Options().apply {
+                        inSampleSize = 2
+                        inPreferredConfig = Bitmap.Config.RGB_565
+                    }
+                    bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                }
+            } catch (_: Exception) {
+            } finally {
+                loadingIds.remove(videoId)
+                try {
+                    conn?.disconnect()
+                } catch (_: Exception) {
+                }
+            }
+            if (bmp != null) {
+                if (thumbCache.size > 48) {
+                    thumbCache.clear()
+                }
+                thumbCache[videoId] = bmp
+                val finalBmp = bmp
+                mainHandler.post {
+                    if (imageView.tag == videoId) {
+                        imageView.setImageBitmap(finalBmp)
+                        imageView.visibility = View.VISIBLE
+                        placeholder.visibility = View.GONE
+                    }
+                }
+            }
+        }
+    }
+
+    override fun getItemCount(): Int = items.size
+}
+
 class MainActivity : AppCompatActivity() {
 
     // Kök ve Sayfalar
@@ -2913,7 +3208,27 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvDownloaderHeaderTitle: TextView
     private lateinit var btnDownloaderMenu: ImageView
     private lateinit var cardDownloadInput: LinearLayout
+    private lateinit var urlInputBox: LinearLayout
+    private lateinit var ivUrlInputIcon: ImageView
     private lateinit var etUrl: EditText
+    private lateinit var btnClearUrl: ImageView
+
+    // YouTube Arama Katmanı Bileşenleri
+    private lateinit var searchResultsOverlay: LinearLayout
+    private lateinit var btnCloseSearchOverlay: ImageView
+    private lateinit var ytSearchInputBox: LinearLayout
+    private lateinit var ivYtSearchIcon: ImageView
+    private lateinit var etSearchYoutube: EditText
+    private lateinit var btnClearYtSearch: ImageView
+    private lateinit var btnRunYoutubeSearch: ImageView
+    private lateinit var tvSearchStatus: TextView
+    private lateinit var btnGoToQueue: TextView
+    private lateinit var rvSearchResults: RecyclerView
+    private lateinit var searchLoadingView: LinearLayout
+    private lateinit var tvSearchLoading: TextView
+    private lateinit var emptySearchResultsView: LinearLayout
+    private lateinit var ivEmptySearchIcon: ImageView
+    private lateinit var tvEmptySearchResults: TextView
     private lateinit var btnDownload: LinearLayout
     private lateinit var ivDownloadBtnIcon: ImageView
     private lateinit var tvDownloadBtnLabel: TextView
@@ -3000,9 +3315,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var songAdapter: SongAdapter
     private lateinit var songLayoutManager: LinearLayoutManager
     private lateinit var queueAdapter: QueueAdapter
+    private lateinit var searchResultAdapter: SearchResultAdapter
 
     private var isPlayerTabActive = true // İlk açılışta Müzik Çalar ana sayfa!
     private var isFullPlayerOpen = false
+    private var isSearchOverlayOpen = false
+    private val searchRequestCounter = AtomicInteger(0)
+    private val searchProcessId = "yt_mp3_search_task"
     private var showFavoritesOnly = false
     private var sortMode = SongSortMode.TITLE_ASC
     private var activeQueueFilter: QueueFilter? = null
@@ -3099,6 +3418,7 @@ class MainActivity : AppCompatActivity() {
             applyTypographyAcrossScreen()
             songAdapter.notifyDataSetChanged()
             queueAdapter.notifyDataSetChanged()
+            searchResultAdapter.notifyDataSetChanged()
         }
 
         requestNeededPermissions()
@@ -3136,6 +3456,7 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 when {
                     isFullPlayerOpen -> closeFullPlayer()
+                    isSearchOverlayOpen -> closeSearchOverlay()
                     !isPlayerTabActive -> switchTab(showPlayer = true, animate = true)
                     else -> {
                         isEnabled = false
@@ -3217,7 +3538,26 @@ class MainActivity : AppCompatActivity() {
         tvDownloaderHeaderTitle = findViewById(R.id.tvDownloaderHeaderTitle)
         btnDownloaderMenu = findViewById(R.id.btnDownloaderMenu)
         cardDownloadInput = findViewById(R.id.cardDownloadInput)
+        urlInputBox = findViewById(R.id.urlInputBox)
+        ivUrlInputIcon = findViewById(R.id.ivUrlInputIcon)
         etUrl = findViewById(R.id.etUrl)
+        btnClearUrl = findViewById(R.id.btnClearUrl)
+
+        searchResultsOverlay = findViewById(R.id.searchResultsOverlay)
+        btnCloseSearchOverlay = findViewById(R.id.btnCloseSearchOverlay)
+        ytSearchInputBox = findViewById(R.id.ytSearchInputBox)
+        ivYtSearchIcon = findViewById(R.id.ivYtSearchIcon)
+        etSearchYoutube = findViewById(R.id.etSearchYoutube)
+        btnClearYtSearch = findViewById(R.id.btnClearYtSearch)
+        btnRunYoutubeSearch = findViewById(R.id.btnRunYoutubeSearch)
+        tvSearchStatus = findViewById(R.id.tvSearchStatus)
+        btnGoToQueue = findViewById(R.id.btnGoToQueue)
+        rvSearchResults = findViewById(R.id.rvSearchResults)
+        searchLoadingView = findViewById(R.id.searchLoadingView)
+        tvSearchLoading = findViewById(R.id.tvSearchLoading)
+        emptySearchResultsView = findViewById(R.id.emptySearchResultsView)
+        ivEmptySearchIcon = findViewById(R.id.ivEmptySearchIcon)
+        tvEmptySearchResults = findViewById(R.id.tvEmptySearchResults)
         btnDownload = findViewById(R.id.btnDownload)
         ivDownloadBtnIcon = findViewById(R.id.ivDownloadBtnIcon)
         tvDownloadBtnLabel = findViewById(R.id.tvDownloadBtnLabel)
@@ -3353,6 +3693,15 @@ class MainActivity : AppCompatActivity() {
             }
         )
         rvQueue.adapter = queueAdapter
+
+        rvSearchResults.layoutManager = LinearLayoutManager(this)
+        searchResultAdapter = SearchResultAdapter(
+            dp = { dp(it) },
+            onDownloadClick = { position, item ->
+                handleSearchResultClick(position, item)
+            }
+        )
+        rvSearchResults.adapter = searchResultAdapter
     }
 
     private fun setupAzScroller() {
@@ -3440,7 +3789,15 @@ class MainActivity : AppCompatActivity() {
         searchBarBox.background = createCardDrawable(AppColors.BG_CARD, AppColors.BORDER_SUBTLE, 16f)
         cardDownloadInput.background = createCardDrawable(AppColors.BG_CARD, AppColors.BORDER_SUBTLE, 16f)
         cardDownloadProgress.background = createCardDrawable(AppColors.BG_CARD, AppColors.BORDER_SUBTLE, 16f)
-        etUrl.background = createCardDrawable(AppColors.BG_PRIMARY, AppColors.BORDER_SUBTLE, 12f)
+        urlInputBox.background = createCardDrawable(AppColors.BG_PRIMARY, AppColors.BORDER_SUBTLE, 12f)
+        ytSearchInputBox.background = createCardDrawable(AppColors.BG_CARD, AppColors.BORDER_SUBTLE, 14f)
+        btnCloseSearchOverlay.background = createCardDrawable(AppColors.BG_CARD, AppColors.BORDER_SUBTLE, 12f)
+        btnRunYoutubeSearch.background = GradientDrawable().apply {
+            setColor(AppColors.ACCENT_GREEN)
+            cornerRadius = dp(12f)
+        }
+        btnGoToQueue.background = createCardDrawable(AppColors.ACCENT_GREEN_SOFT, AppColors.ACCENT_GREEN_BORDER, 999f)
+        attachPressScale(btnRunYoutubeSearch, 0.94f)
 
         // Düşük kontrastlı çerçeveli ikincil butonlar
         btnPlayerMenu.background = createCardDrawable(AppColors.BG_CARD, AppColors.BORDER_SUBTLE, 12f)
@@ -3535,6 +3892,13 @@ class MainActivity : AppCompatActivity() {
         ivEmptySongsIcon.setImageDrawable(LucideDrawable(LucideIcon.MUSIC, AppColors.TEXT_DISABLED, 1.6f))
         ivEmptyQueueIcon.setImageDrawable(LucideDrawable(LucideIcon.DOWNLOAD, AppColors.TEXT_DISABLED, 1.6f))
 
+        ivUrlInputIcon.setImageDrawable(LucideDrawable(LucideIcon.SEARCH, AppColors.TEXT_SECONDARY, 1.85f))
+        btnClearUrl.setImageDrawable(LucideDrawable(LucideIcon.X, AppColors.TEXT_SECONDARY, 1.9f))
+        btnCloseSearchOverlay.setImageDrawable(LucideDrawable(LucideIcon.ARROW_LEFT, AppColors.TEXT_PRIMARY, 2.0f))
+        ivYtSearchIcon.setImageDrawable(LucideDrawable(LucideIcon.SEARCH, AppColors.TEXT_SECONDARY, 1.85f))
+        btnClearYtSearch.setImageDrawable(LucideDrawable(LucideIcon.X, AppColors.TEXT_SECONDARY, 1.9f))
+        btnRunYoutubeSearch.setImageDrawable(LucideDrawable(LucideIcon.SEARCH, AppColors.BG_PRIMARY, 2.1f))
+        ivEmptySearchIcon.setImageDrawable(LucideDrawable(LucideIcon.SEARCH, AppColors.TEXT_DISABLED, 1.6f))
         ivDownloadBtnIcon.setImageDrawable(LucideDrawable(LucideIcon.DOWNLOAD, AppColors.BG_PRIMARY, 2.1f))
         ivCancelIcon.setImageDrawable(LucideDrawable(LucideIcon.X, AppColors.STATUS_ERROR, 1.9f))
         ivRetryFailedIcon.setImageDrawable(LucideDrawable(LucideIcon.ROTATE_CCW, AppColors.STATUS_WARNING, 1.9f))
@@ -3590,6 +3954,11 @@ class MainActivity : AppCompatActivity() {
         AppTypography.applyWeight(tvLog, 400)
         AppTypography.applyWeight(etSearchSong, 400)
         AppTypography.applyWeight(etUrl, 400)
+        AppTypography.applyWeight(etSearchYoutube, 400)
+        AppTypography.applyWeight(tvSearchStatus, 500)
+        AppTypography.applyWeight(btnGoToQueue, 600)
+        AppTypography.applyWeight(tvSearchLoading, 400)
+        AppTypography.applyWeight(tvEmptySearchResults, 400)
         AppTypography.applyWeight(tvSongCount, 400)
         AppTypography.applyWeight(tvEmptySongs, 400)
         AppTypography.applyWeight(tvEmptyQueue, 400)
@@ -3640,33 +4009,106 @@ class MainActivity : AppCompatActivity() {
             showDownloaderSettingsSheet()
         }
 
+        etUrl.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                val txt = s?.toString().orEmpty()
+                btnClearUrl.visibility = if (txt.isNotEmpty()) View.VISIBLE else View.GONE
+                updatePrimaryDownloadButtonMode(txt)
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        btnClearUrl.setOnClickListener {
+            hapticTick(it)
+            etUrl.setText("")
+        }
+
+        etUrl.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
+                btnDownload.performClick()
+                true
+            } else {
+                false
+            }
+        }
+
         btnDownload.setOnClickListener {
             hapticConfirm(it)
             if (!DownloadState.isEngineReady) {
                 Toast.makeText(this, "Motor hazırlanıyor, lütfen birkaç saniye bekleyin...", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            var rawUrl = etUrl.text.toString().trim().trim('\'', '"', ' ')
-            if (rawUrl.isEmpty()) {
+            val rawInput = etUrl.text.toString().trim().trim('\'', '"', ' ')
+            if (rawInput.isEmpty()) {
                 if (DownloadState.hasPendingOrPaused()) {
                     startResumeService()
                 } else {
-                    Toast.makeText(this, "Lütfen bir YouTube veya YT Music bağlantısı yapıştırın.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Şarkı adı yazın veya bir YouTube bağlantısı yapıştırın.", Toast.LENGTH_SHORT).show()
                 }
                 return@setOnClickListener
             }
-            if (rawUrl.startsWith("playlist?")) {
-                rawUrl = "https://music.youtube.com/$rawUrl"
-            } else if (rawUrl.startsWith("watch?")) {
-                rawUrl = "https://www.youtube.com/$rawUrl"
-            }
 
-            etUrl.setText("")
-            val serviceIntent = Intent(this, DownloadService::class.java).apply {
-                action = DownloadService.ACTION_ENQUEUE
-                putExtra(DownloadService.EXTRA_URL, rawUrl)
+            if (isLikelyUrl(rawInput)) {
+                var cleanUrl = rawInput
+                if (cleanUrl.startsWith("playlist?")) {
+                    cleanUrl = "https://music.youtube.com/$cleanUrl"
+                } else if (cleanUrl.startsWith("watch?")) {
+                    cleanUrl = "https://www.youtube.com/$cleanUrl"
+                } else if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
+                    cleanUrl = "https://$cleanUrl"
+                }
+                hideKeyboard(etUrl)
+                etUrl.setText("")
+                val serviceIntent = Intent(this, DownloadService::class.java).apply {
+                    action = DownloadService.ACTION_ENQUEUE
+                    putExtra(DownloadService.EXTRA_URL, cleanUrl)
+                }
+                ContextCompat.startForegroundService(this, serviceIntent)
+            } else {
+                hideKeyboard(etUrl)
+                openSearchOverlayAndQuery(rawInput)
             }
-            ContextCompat.startForegroundService(this, serviceIntent)
+        }
+
+        // Arama katmanı kontrolleri
+        btnCloseSearchOverlay.setOnClickListener {
+            hapticTick(it)
+            closeSearchOverlay()
+        }
+        btnGoToQueue.setOnClickListener {
+            hapticTick(it)
+            closeSearchOverlay()
+        }
+        btnClearYtSearch.setOnClickListener {
+            hapticTick(it)
+            etSearchYoutube.setText("")
+            etSearchYoutube.requestFocus()
+        }
+        etSearchYoutube.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                btnClearYtSearch.visibility = if (!s.isNullOrEmpty()) View.VISIBLE else View.GONE
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        etSearchYoutube.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
+                btnRunYoutubeSearch.performClick()
+                true
+            } else {
+                false
+            }
+        }
+        btnRunYoutubeSearch.setOnClickListener {
+            hapticConfirm(it)
+            val q = etSearchYoutube.text.toString().trim()
+            if (q.isEmpty()) {
+                Toast.makeText(this, "Aramak için bir şarkı veya sanatçı adı yazın.", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            hideKeyboard(etSearchYoutube)
+            performYoutubeSearch(q)
         }
 
         btnPauseResume.setOnClickListener {
@@ -3709,6 +4151,265 @@ class MainActivity : AppCompatActivity() {
         chipDone.setOnClickListener { toggleQueueFilter(QueueFilter.DONE, it) }
         chipFailed.setOnClickListener { toggleQueueFilter(QueueFilter.FAILED, it) }
         chipSkipped.setOnClickListener { toggleQueueFilter(QueueFilter.SKIPPED, it) }
+    }
+
+    private fun isLikelyUrl(input: String): Boolean {
+        val s = input.trim().lowercase(Locale.ROOT)
+        if (s.contains(" ")) return false
+        return s.startsWith("http://") ||
+            s.startsWith("https://") ||
+            s.startsWith("www.") ||
+            s.startsWith("youtu.be/") ||
+            s.startsWith("youtube.com/") ||
+            s.startsWith("music.youtube.com/") ||
+            s.startsWith("m.youtube.com/") ||
+            s.startsWith("playlist?") ||
+            s.startsWith("watch?") ||
+            s.contains("youtube.com/") ||
+            s.contains("youtu.be/")
+    }
+
+    private fun updatePrimaryDownloadButtonMode(input: String) {
+        val trimmed = input.trim()
+        val searchMode = trimmed.isNotEmpty() && !isLikelyUrl(trimmed)
+        if (searchMode) {
+            tvDownloadBtnLabel.text = "YouTube'da Ara"
+            ivDownloadBtnIcon.setImageDrawable(LucideDrawable(LucideIcon.SEARCH, AppColors.BG_PRIMARY, 2.1f))
+        } else {
+            tvDownloadBtnLabel.text = "MP3 İndir"
+            ivDownloadBtnIcon.setImageDrawable(LucideDrawable(LucideIcon.DOWNLOAD, AppColors.BG_PRIMARY, 2.1f))
+        }
+    }
+
+    private fun openSearchOverlayAndQuery(query: String) {
+        etSearchYoutube.setText(query)
+        etSearchYoutube.setSelection(query.length)
+        btnClearYtSearch.visibility = if (query.isNotEmpty()) View.VISIBLE else View.GONE
+        btnGoToQueue.visibility = View.GONE
+
+        if (!isSearchOverlayOpen) {
+            isSearchOverlayOpen = true
+            searchResultsOverlay.visibility = View.VISIBLE
+            searchResultsOverlay.alpha = 0f
+            searchResultsOverlay.translationY = dp(24f)
+            searchResultsOverlay.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(200L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        }
+        performYoutubeSearch(query)
+    }
+
+    private fun closeSearchOverlay() {
+        if (!isSearchOverlayOpen) return
+        isSearchOverlayOpen = false
+        hideKeyboard(etSearchYoutube)
+        try {
+            YoutubeDL.getInstance().destroyProcessById(searchProcessId)
+        } catch (_: Exception) {
+        }
+        searchResultsOverlay.animate()
+            .alpha(0f)
+            .translationY(dp(20f))
+            .setDuration(170L)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction {
+                searchResultsOverlay.visibility = View.GONE
+                searchResultsOverlay.alpha = 1f
+                searchResultsOverlay.translationY = 0f
+            }
+            .start()
+        renderQueueUi(force = true)
+    }
+
+    private fun performYoutubeSearch(query: String) {
+        val token = searchRequestCounter.incrementAndGet()
+        tvSearchStatus.text = "\"$query\" aranıyor..."
+        tvSearchLoading.text = "YouTube'da aranıyor..."
+        searchLoadingView.visibility = View.VISIBLE
+        emptySearchResultsView.visibility = View.GONE
+        rvSearchResults.visibility = View.GONE
+        searchResultAdapter.submitList(emptyList())
+
+        thread {
+            try {
+                try {
+                    YoutubeDL.getInstance().destroyProcessById(searchProcessId)
+                } catch (_: Exception) {
+                }
+
+                DownloadState.ensureEngineInitialized(applicationContext)
+                val cleanQuery = query.replace("\n", " ").trim()
+                val request = YoutubeDLRequest("ytsearch10:$cleanQuery").apply {
+                    addOption("--flat-playlist")
+                    addOption("--ignore-errors")
+                    addOption("--no-check-certificates")
+                    addOption("--force-ipv4")
+                    addOption("--no-warnings")
+                    addOption("--print", "%(id)s|||%(title)s|||%(channel)s|||%(uploader)s|||%(duration_string)s")
+                }
+
+                val response = YoutubeDL.getInstance().execute(request, searchProcessId)
+                if (token != searchRequestCounter.get()) return@thread
+
+                val downloadDir = DuplicateTracker.getDownloadDir()
+                val existingMp3s = DuplicateTracker.getExistingMp3NormalizedNames(downloadDir)
+                val queuedIds = DownloadState.getQueueSnapshot()
+                    .mapNotNull { it.videoId.takeIf { id -> id.isNotBlank() } }
+                    .toSet()
+
+                val results = mutableListOf<SearchResultItem>()
+                val seenIds = mutableSetOf<String>()
+
+                response.out.orEmpty().lineSequence().forEach { rawLine ->
+                    val line = rawLine.trim()
+                    if (!line.contains("|||")) return@forEach
+                    val parts = line.split("|||")
+                    val vid = parts.getOrNull(0)?.trim().orEmpty()
+                    val title = parts.getOrNull(1)?.trim().orEmpty()
+                    val channelRaw = parts.getOrNull(2)?.trim().orEmpty()
+                    val uploaderRaw = parts.getOrNull(3)?.trim().orEmpty()
+                    val durationRaw = parts.getOrNull(4)?.trim().orEmpty()
+
+                    if (vid.isBlank() || vid.equals("NA", ignoreCase = true)) return@forEach
+                    if (vid.startsWith("UC") || vid.startsWith("PL") || vid.length !in 8..16) return@forEach
+                    if (!seenIds.add(vid)) return@forEach
+                    if (title.isBlank() || title.equals("NA", ignoreCase = true)) return@forEach
+                    if (title.equals("[Deleted video]", ignoreCase = true) ||
+                        title.equals("[Private video]", ignoreCase = true)
+                    ) {
+                        return@forEach
+                    }
+
+                    val channel = when {
+                        channelRaw.isNotBlank() && !channelRaw.equals("NA", ignoreCase = true) -> channelRaw
+                        uploaderRaw.isNotBlank() && !uploaderRaw.equals("NA", ignoreCase = true) -> uploaderRaw
+                        else -> "YouTube"
+                    }
+                    val duration = if (durationRaw.isNotBlank() && !durationRaw.equals("NA", ignoreCase = true)) {
+                        durationRaw
+                    } else {
+                        ""
+                    }
+
+                    val itemState = when {
+                        DuplicateTracker.isAlreadyDownloaded(applicationContext, downloadDir, vid, title, existingMp3s) ->
+                            SearchItemState.EXISTS
+                        queuedIds.contains(vid) ->
+                            SearchItemState.QUEUED
+                        else ->
+                            SearchItemState.READY
+                    }
+
+                    results.add(
+                        SearchResultItem(
+                            videoId = vid,
+                            title = title,
+                            channel = channel,
+                            duration = duration,
+                            url = "https://www.youtube.com/watch?v=$vid",
+                            state = itemState
+                        )
+                    )
+                }
+
+                runOnUiThread {
+                    if (token != searchRequestCounter.get()) return@runOnUiThread
+                    searchLoadingView.visibility = View.GONE
+                    if (results.isEmpty()) {
+                        tvSearchStatus.text = "Sonuç bulunamadı"
+                        tvEmptySearchResults.text = "\"$cleanQuery\" için YouTube'da şarkı bulunamadı."
+                        emptySearchResultsView.visibility = View.VISIBLE
+                        rvSearchResults.visibility = View.GONE
+                    } else {
+                        tvSearchStatus.text = "${results.size} sonuç bulundu"
+                        emptySearchResultsView.visibility = View.GONE
+                        rvSearchResults.visibility = View.VISIBLE
+                        searchResultAdapter.submitList(results)
+                        rvSearchResults.alpha = 0f
+                        rvSearchResults.translationY = dp(8f)
+                        rvSearchResults.animate()
+                            .alpha(1f)
+                            .translationY(0f)
+                            .setDuration(200L)
+                            .setInterpolator(DecelerateInterpolator())
+                            .start()
+                    }
+                }
+            } catch (e: Exception) {
+                if (token != searchRequestCounter.get()) return@thread
+                val msg = e.message?.lineSequence()?.lastOrNull { it.isNotBlank() }?.take(120) ?: "Arama başarısız oldu"
+                runOnUiThread {
+                    if (token != searchRequestCounter.get()) return@runOnUiThread
+                    searchLoadingView.visibility = View.GONE
+                    tvSearchStatus.text = "Arama hatası"
+                    tvEmptySearchResults.text = "Arama sırasında hata oluştu: $msg"
+                    emptySearchResultsView.visibility = View.VISIBLE
+                    rvSearchResults.visibility = View.GONE
+                }
+            }
+        }
+    }
+
+    private fun handleSearchResultClick(position: Int, item: SearchResultItem) {
+        when (item.state) {
+            SearchItemState.EXISTS -> {
+                hapticTick(rvSearchResults)
+                Toast.makeText(this, "Bu şarkı zaten indirilenlerde mevcut.", Toast.LENGTH_SHORT).show()
+                return
+            }
+            SearchItemState.QUEUED -> {
+                hapticTick(rvSearchResults)
+                Toast.makeText(this, "Bu şarkı zaten indirme kuyruğunda.", Toast.LENGTH_SHORT).show()
+                return
+            }
+            SearchItemState.READY -> {
+                hapticConfirm(rvSearchResults)
+                val dir = DuplicateTracker.getDownloadDir()
+                if (!dir.exists()) dir.mkdirs()
+
+                val qItem = QueueItem(
+                    videoId = item.videoId,
+                    title = item.title,
+                    url = item.url
+                )
+                val (added, existing, _) = DownloadState.addItemsDeduplicated(
+                    applicationContext,
+                    listOf(qItem),
+                    dir
+                )
+
+                if (existing > 0 && added == 0) {
+                    item.state = SearchItemState.EXISTS
+                    searchResultAdapter.notifyItemChanged(position)
+                    Toast.makeText(this, "Bu şarkı zaten mevcut.", Toast.LENGTH_SHORT).show()
+                    return
+                }
+
+                searchResultAdapter.markQueued(position)
+                btnGoToQueue.visibility = View.VISIBLE
+                etUrl.setText("")
+                DownloadState.notifyUi(
+                    DownloadState.activeItemProgress,
+                    "Kuyruğa eklendi: ${item.title}"
+                )
+                Toast.makeText(this, "İndirme kuyruğuna eklendi: ${item.title}", Toast.LENGTH_SHORT).show()
+
+                if (!DownloadState.isDownloading && !DownloadState.isExtracting) {
+                    startResumeService()
+                }
+            }
+        }
+    }
+
+    private fun hideKeyboard(view: View) {
+        try {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.hideSoftInputFromWindow(view.windowToken, 0)
+        } catch (_: Exception) {
+        }
     }
 
     private fun toggleQueueFilter(filter: QueueFilter, view: View) {
@@ -4937,25 +5638,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun hapticTick(view: View) {
-        try {
-            view.performHapticFeedback(
-                HapticFeedbackConstants.CLOCK_TICK,
-                HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
-            )
-        } catch (_: Exception) {
-        }
+        // Dokunsal geri bildirim devre dışı
     }
 
     private fun hapticConfirm(view: View) {
-        try {
-            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                HapticFeedbackConstants.CONFIRM
-            } else {
-                HapticFeedbackConstants.KEYBOARD_TAP
-            }
-            view.performHapticFeedback(code, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)
-        } catch (_: Exception) {
-        }
+        // Dokunsal geri bildirim devre dışı
     }
 
     private fun createSeekThumb(diameterDp: Float, dragging: Boolean): Drawable {
@@ -5008,6 +5695,14 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         handler.removeCallbacks(seekUpdateRunnable)
         handler.removeCallbacks(hideAzBubbleRunnable)
+        try {
+            YoutubeDL.getInstance().destroyProcessById(searchProcessId)
+        } catch (_: Exception) {
+        }
+        try {
+            searchResultAdapter.shutdown()
+        } catch (_: Exception) {
+        }
         super.onDestroy()
     }
 }
