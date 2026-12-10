@@ -1312,7 +1312,7 @@ class DownloadService : Service() {
             }
         } catch (e: Exception) {
             if (!DownloadState.isPaused && !DownloadState.isCancelled) {
-                DownloadState.notifyUi(0, "Liste okunurken uyarı: ${e.message}")
+                DownloadState.notifyUi(0, "Liste okunurken hata: ${extractRealErrorMessage(e.message)}")
             }
         } finally {
             DownloadState.isExtracting = false
@@ -1403,34 +1403,44 @@ class DownloadService : Service() {
                 updateNotificationImmediate(headerText, 0, indeterminate = false)
 
                 try {
-                    val request = YoutubeDLRequest(item.url).apply {
-                        addOption("-o", "${downloadDir.absolutePath}/%(title)s.%(ext)s")
-                        addOption("--no-playlist")
-                        addOption("-x")
-                        addOption("--audio-format", "mp3")
-                        addOption("--audio-quality", "0")
-                        addOption("--embed-thumbnail")
-                        addOption("--convert-thumbnails", "jpg")
-                        addOption("--add-metadata")
-                        addOption("--continue")
-                        addOption("--no-overwrites")
-                        addOption("--no-check-certificates")
-                        addOption("--force-ipv4")
-                        addOption("--retries", "3")
-                        addOption("--fragment-retries", "3")
-                    }
+                    // Deno/JS runtime gerektirmeyen YouTube istemcileriyle sırayla dene
+                    val clientProfiles = listOf(
+                        "android_vr,android",
+                        "ios,tv_embedded"
+                    )
+                    var lastException: Exception? = null
+                    var executedOk = false
 
-                    YoutubeDL.getInstance().execute(request, PROCESS_ID_DOWNLOAD) { progress, _, _ ->
-                        if (DownloadState.isPaused || DownloadState.isCancelled) return@execute
-                        val pct = if (progress >= 0f) progress.toInt().coerceIn(0, 100) else DownloadState.progress
-                        DownloadState.updateActiveItemProgress(nextIndex, pct)
-                        val lineMsg = "İndiriliyor ($pct%): $headerText"
-                        DownloadState.notifyUi(pct, lineMsg)
-                        updateNotificationThrottled(headerText, pct)
+                    for (attemptIdx in clientProfiles.indices) {
+                        if (DownloadState.isPaused || DownloadState.isCancelled) break
+                        val clients = clientProfiles[attemptIdx]
+                        if (attemptIdx > 0) {
+                            DownloadState.notifyUi(0, "Alternatif istemciyle deneniyor: $headerText")
+                        }
+                        try {
+                            val request = buildTrackDownloadRequest(item.url, downloadDir, clients)
+                            YoutubeDL.getInstance().execute(request, PROCESS_ID_DOWNLOAD) { progress, _, _ ->
+                                if (DownloadState.isPaused || DownloadState.isCancelled) return@execute
+                                val pct = if (progress >= 0f) progress.toInt().coerceIn(0, 100) else DownloadState.progress
+                                DownloadState.updateActiveItemProgress(nextIndex, pct)
+                                val lineMsg = "İndiriliyor ($pct%): $headerText"
+                                DownloadState.notifyUi(pct, lineMsg)
+                                updateNotificationThrottled(headerText, pct)
+                            }
+                            executedOk = true
+                            break
+                        } catch (ex: Exception) {
+                            if (DownloadState.isPaused || DownloadState.isCancelled) break
+                            lastException = ex
+                        }
                     }
 
                     if (DownloadState.isPaused || DownloadState.isCancelled) {
                         break
+                    }
+
+                    if (!executedOk && lastException != null) {
+                        throw lastException
                     }
 
                     val newMp3 = downloadDir.listFiles()
@@ -1474,19 +1484,15 @@ class DownloadService : Service() {
                     if (DownloadState.isPaused || DownloadState.isCancelled) {
                         break
                     }
-                    val shortErr = (e.message ?: "Bilinmeyen hata")
-                        .lineSequence()
-                        .firstOrNull { it.isNotBlank() }
-                        ?.take(80)
-                        ?: "Hata"
+                    val realErr = extractRealErrorMessage(e.message)
                     DownloadState.updateItemStatus(
                         applicationContext,
                         nextIndex,
                         QueueStatus.FAILED,
                         0,
-                        shortErr
+                        realErr
                     )
-                    DownloadState.notifyUi(0, "Hata ($headerText): $shortErr")
+                    DownloadState.notifyUi(0, "Hata ($headerText): $realErr")
                 } finally {
                     cleanupLeftoverFiles(
                         downloadDir,
@@ -1530,6 +1536,51 @@ class DownloadService : Service() {
 
             finishServiceCycle()
         }
+    }
+
+    private fun buildTrackDownloadRequest(
+        itemUrl: String,
+        downloadDir: File,
+        playerClients: String
+    ): YoutubeDLRequest {
+        return YoutubeDLRequest(itemUrl).apply {
+            addOption("-o", "${downloadDir.absolutePath}/%(title)s.%(ext)s")
+            addOption("--no-playlist")
+            addOption("--extractor-args", "youtube:player_client=$playerClients")
+            addOption("-f", "bestaudio/best")
+            addOption("-x")
+            addOption("--audio-format", "mp3")
+            addOption("--audio-quality", "0")
+            addOption("--embed-thumbnail")
+            addOption("--convert-thumbnails", "jpg")
+            addOption("--add-metadata")
+            addOption("--continue")
+            addOption("--no-overwrites")
+            addOption("--no-warnings")
+            addOption("--no-check-certificates")
+            addOption("--force-ipv4")
+            addOption("--retries", "3")
+            addOption("--fragment-retries", "3")
+        }
+    }
+
+    private fun extractRealErrorMessage(raw: String?): String {
+        if (raw.isNullOrBlank()) return "Bilinmeyen hata"
+        val lines = raw.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toList()
+        if (lines.isEmpty()) return "Bilinmeyen hata"
+
+        val errorLine = lines.lastOrNull { it.contains("ERROR:", ignoreCase = true) }
+            ?: lines.firstOrNull { !it.startsWith("WARNING:", ignoreCase = true) }
+            ?: lines.last()
+
+        val cleaned = errorLine.replace(
+            Regex("(?i)^ERROR:\s*\[[^\]]+\]\s*[A-Za-z0-9_-]{6,15}:\s*"),
+            "ERROR: "
+        )
+        return cleaned.take(160)
     }
 
     private fun finishServiceCycle() {
