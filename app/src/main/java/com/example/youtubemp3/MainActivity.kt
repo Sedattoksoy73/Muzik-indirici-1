@@ -270,7 +270,8 @@ enum class LucideIcon {
     TRASH,
     ROTATE_CCW,
     CLOUD_DOWNLOAD,
-    ARROW_LEFT
+    ARROW_LEFT,
+    LIST_PLUS
 }
 
 class LucideDrawable(
@@ -605,6 +606,14 @@ class LucideDrawable(
                     lineTo(12f, 5f)
                 }
                 canvas.drawPath(head, strokePaint)
+            }
+
+            LucideIcon.LIST_PLUS -> {
+                canvas.drawLine(3.5f, 6f, 16.5f, 6f, strokePaint)
+                canvas.drawLine(3.5f, 12f, 12.5f, 12f, strokePaint)
+                canvas.drawLine(3.5f, 18f, 10.5f, 18f, strokePaint)
+                canvas.drawLine(17.5f, 12.5f, 17.5f, 19.5f, strokePaint)
+                canvas.drawLine(14f, 16f, 21f, 16f, strokePaint)
             }
         }
         canvas.restore()
@@ -3347,6 +3356,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvNowTitle: TextView
     private lateinit var tvNowArtist: TextView
     private lateinit var btnNowFavorite: ImageView
+    private var btnNowAddToPlaylist: ImageView? = null
     private lateinit var seekBar: SeekBar
     private lateinit var tvCurrentTime: TextView
     private lateinit var tvTrackIndex: TextView
@@ -3680,6 +3690,7 @@ class MainActivity : AppCompatActivity() {
         tvNowTitle = findViewById(R.id.tvNowTitle)
         tvNowArtist = findViewById(R.id.tvNowArtist)
         btnNowFavorite = findViewById(R.id.btnNowFavorite)
+        attachNowPlayingPlaylistButton()
         seekBar = findViewById(R.id.seekBar)
         tvCurrentTime = findViewById(R.id.tvCurrentTime)
         tvTrackIndex = findViewById(R.id.tvTrackIndex)
@@ -5243,6 +5254,14 @@ class MainActivity : AppCompatActivity() {
                 2.0f
             )
         )
+        val inAnyPlaylist = song != null && playlistsMap.values.any { it.contains(song.key) }
+        btnNowAddToPlaylist?.setImageDrawable(
+            LucideDrawable(
+                LucideIcon.LIST_PLUS,
+                if (inAnyPlaylist) AppColors.ACCENT_GREEN else AppColors.TEXT_SECONDARY,
+                2.0f
+            )
+        )
     }
 
     private fun updateFilterPillStyling() {
@@ -5761,6 +5780,35 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun attachNowPlayingPlaylistButton() {
+        val parent = btnNowFavorite.parent as? ViewGroup ?: return
+        val idx = parent.indexOfChild(btnNowFavorite)
+        if (idx < 0) return
+
+        val btn = ImageView(this).apply {
+            val sizePx = dp(40f).toInt()
+            layoutParams = LinearLayout.LayoutParams(sizePx, sizePx).apply {
+                marginEnd = dp(4f).toInt()
+            }
+            val pad = dp(8f).toInt()
+            setPadding(pad, pad, pad, pad)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            contentDescription = "Listeye ekle"
+            setImageDrawable(LucideDrawable(LucideIcon.LIST_PLUS, AppColors.TEXT_SECONDARY, 2.0f))
+            setOnClickListener {
+                val song = MusicPlayerState.currentSong
+                if (song == null) {
+                    Toast.makeText(this@MainActivity, "Önce bir şarkı seçin.", Toast.LENGTH_SHORT).show()
+                } else {
+                    hapticConfirm(it)
+                    showAddSongToPlaylistSheet(song)
+                }
+            }
+        }
+        parent.addView(btn, idx)
+        btnNowAddToPlaylist = btn
+    }
+
     private fun attachPlaylistBarToPlayerPage() {
         val parent = rvSongs.parent as? ViewGroup ?: return
         val idx = parent.indexOfChild(rvSongs)
@@ -5969,6 +6017,7 @@ class MainActivity : AppCompatActivity() {
                     playlistsMap.getOrPut(newName) { linkedSetOf() }.add(song.key)
                     savePlaylistsToPrefs()
                     renderPlaylistChips()
+                    updateNowFavoriteIcon()
                     Toast.makeText(this, "\"$newName\" listesine eklendi.", Toast.LENGTH_SHORT).show()
                 }
             }
@@ -5992,6 +6041,7 @@ class MainActivity : AppCompatActivity() {
                         Toast.makeText(this, "\"$plName\" listesine eklendi.", Toast.LENGTH_SHORT).show()
                     }
                     savePlaylistsToPrefs()
+                    updateNowFavoriteIcon()
                     filterAndRenderSongs(etSearchSong.text?.toString().orEmpty())
                 }
             )
