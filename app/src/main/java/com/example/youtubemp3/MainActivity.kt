@@ -12,8 +12,10 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.ColorStateList
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
@@ -62,6 +64,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -1970,6 +1973,57 @@ class DownloadService : Service() {
         }
     }
 
+    private fun normalizePlaylistOrVideoUrl(rawUrl: String): String {
+        return try {
+            val trimmed = rawUrl.trim()
+            val uri = Uri.parse(trimmed)
+            val listId = uri.getQueryParameter("list")?.trim().orEmpty()
+            val videoId = uri.getQueryParameter("v")?.trim().orEmpty()
+            when {
+                listId.isNotBlank() && trimmed.contains("music.youtube.com", ignoreCase = true) ->
+                    "https://music.youtube.com/playlist?list=$listId"
+                listId.isNotBlank() ->
+                    "https://www.youtube.com/playlist?list=$listId"
+                videoId.isNotBlank() ->
+                    "https://www.youtube.com/watch?v=$videoId"
+                else -> trimmed
+            }
+        } catch (_: Exception) {
+            rawUrl.trim()
+        }
+    }
+
+    private fun parseExtractedEntries(output: String, targetList: MutableList<QueueItem>) {
+        val seenIds = targetList.map { it.videoId }.filter { it.isNotBlank() }.toMutableSet()
+        output.lineSequence().forEach { rawLine ->
+            val line = rawLine.trim()
+            if (!line.contains("|||")) return@forEach
+            val parts = line.split("|||", limit = 2)
+            val vid = parts.getOrNull(0)?.trim().orEmpty()
+            val title = parts.getOrNull(1)?.trim().orEmpty()
+            if (vid.isBlank() || vid.equals("NA", ignoreCase = true)) return@forEach
+            if (vid.startsWith("UC") || vid.startsWith("PL") || vid.length !in 8..16) return@forEach
+            if (!seenIds.add(vid)) return@forEach
+            if (title.equals("[Deleted video]", ignoreCase = true) ||
+                title.equals("[Private video]", ignoreCase = true)
+            ) {
+                return@forEach
+            }
+            val cleanTitle = if (title.isBlank() || title.equals("NA", ignoreCase = true)) {
+                "Video $vid"
+            } else {
+                title
+            }
+            targetList.add(
+                QueueItem(
+                    videoId = vid,
+                    title = cleanTitle,
+                    url = "https://www.youtube.com/watch?v=$vid"
+                )
+            )
+        }
+    }
+
     private fun extractAndAddToQueue(url: String) {
         DownloadState.isExtracting = true
         acquireWakeLock()
@@ -1980,51 +2034,40 @@ class DownloadService : Service() {
         DownloadState.notifyUi(0, "Liste çözülüyor, şarkılar kuyruğa ekleniyor...")
         updateNotificationImmediate("Liste çözülüyor...", 0, indeterminate = true)
 
+        val normalizedUrl = normalizePlaylistOrVideoUrl(url)
         val extractedItems = mutableListOf<QueueItem>()
+        var lastExtractErr: String? = null
+
         try {
             DownloadState.ensureEngineInitialized(applicationContext)
 
-            val extractRequest = YoutubeDLRequest(url).apply {
-                addOption("--flat-playlist")
-                addOption("--yes-playlist")
-                addOption("--ignore-errors")
-                addOption("--no-check-certificates")
-                addOption("--force-ipv4")
-                addOption("--no-warnings")
-                addOption("--print", "%(id)s|||%(title)s")
-            }
+            val extractConfigs = listOf(
+                Pair(normalizedUrl, listOf("youtube:player_client=web,mweb")),
+                Pair(normalizedUrl, listOf("youtube:player_client=tv_embedded")),
+                Pair(url.trim(), emptyList())
+            ).distinctBy { it.first to it.second }
 
-            val response = YoutubeDL.getInstance().execute(extractRequest, PROCESS_ID_EXTRACT)
-            val output = response.out.orEmpty()
-            output.lineSequence().forEach { rawLine ->
-                val line = rawLine.trim()
-                if (!line.contains("|||")) return@forEach
-                val parts = line.split("|||", limit = 2)
-                val vid = parts.getOrNull(0)?.trim().orEmpty()
-                val title = parts.getOrNull(1)?.trim().orEmpty()
-                if (vid.isBlank() || vid.equals("NA", ignoreCase = true)) return@forEach
-                if (title.equals("[Deleted video]", ignoreCase = true) ||
-                    title.equals("[Private video]", ignoreCase = true)
-                ) {
-                    return@forEach
+            for ((candidateUrl, clientArgs) in extractConfigs) {
+                if (extractedItems.isNotEmpty() || DownloadState.isPaused || DownloadState.isCancelled) break
+                try {
+                    val extractRequest = YoutubeDLRequest(candidateUrl).apply {
+                        addOption("--flat-playlist")
+                        addOption("--yes-playlist")
+                        addOption("--ignore-errors")
+                        addOption("--no-check-certificates")
+                        addOption("--force-ipv4")
+                        addOption("--no-warnings")
+                        clientArgs.forEach { addOption("--extractor-args", it) }
+                        addOption("--print", "%(id)s|||%(title)s")
+                    }
+                    val response = YoutubeDL.getInstance().execute(extractRequest, PROCESS_ID_EXTRACT)
+                    parseExtractedEntries(response.out.orEmpty(), extractedItems)
+                } catch (ex: Exception) {
+                    lastExtractErr = extractRealErrorMessage(ex.message)
                 }
-                val cleanTitle = if (title.isBlank() || title.equals("NA", ignoreCase = true)) {
-                    "Video $vid"
-                } else {
-                    title
-                }
-                extractedItems.add(
-                    QueueItem(
-                        videoId = vid,
-                        title = cleanTitle,
-                        url = "https://www.youtube.com/watch?v=$vid"
-                    )
-                )
             }
         } catch (e: Exception) {
-            if (!DownloadState.isPaused && !DownloadState.isCancelled) {
-                DownloadState.notifyUi(0, "Liste okunurken hata: ${extractRealErrorMessage(e.message)}")
-            }
+            lastExtractErr = extractRealErrorMessage(e.message)
         } finally {
             DownloadState.isExtracting = false
         }
@@ -2032,14 +2075,12 @@ class DownloadService : Service() {
         if (DownloadState.isPaused || DownloadState.isCancelled) return
 
         if (extractedItems.isEmpty()) {
-            val fallbackId = extractVideoIdFromUrl(url)
-            extractedItems.add(
-                QueueItem(
-                    videoId = fallbackId,
-                    title = if (fallbackId.isNotBlank()) "YouTube Parçası ($fallbackId)" else url,
-                    url = url
-                )
+            val detail = lastExtractErr?.let { " ($it)" } ?: ""
+            DownloadState.notifyUi(
+                0,
+                "Liste çözümlenemedi$detail. Bağlantının herkese açık olduğundan emin olun veya şarkı adını aratın."
             )
+            return
         }
 
         val (added, existing, ignoredDup) = DownloadState.addItemsDeduplicated(
@@ -2535,7 +2576,8 @@ class SongAdapter(
     private val currentKeyProvider: () -> String?,
     private val formatDur: (Long) -> String,
     private val onSongClick: (SongItem) -> Unit,
-    private val onFavoriteClick: (SongItem, View) -> Unit
+    private val onFavoriteClick: (SongItem, View) -> Unit,
+    private val onSongLongClick: ((SongItem, View) -> Unit)? = null
 ) : RecyclerView.Adapter<SongAdapter.SongVH>() {
 
     private var items: List<SongItem> = emptyList()
@@ -2724,6 +2766,10 @@ class SongAdapter(
 
         holder.root.setOnClickListener {
             onSongClick(song)
+        }
+        holder.root.setOnLongClickListener {
+            onSongLongClick?.invoke(song, holder.root)
+            true
         }
         holder.ivHeart.setOnClickListener {
             onFavoriteClick(song, holder.ivHeart)
@@ -3324,6 +3370,10 @@ class MainActivity : AppCompatActivity() {
     private val searchRequestCounter = AtomicInteger(0)
     private val searchProcessId = "yt_mp3_search_task"
     private var showFavoritesOnly = false
+    private var selectedPlaylistName: String? = null // null = tüm şarkılar
+    private val playlistsMap = linkedMapOf<String, MutableSet<String>>()
+    private var playlistBarScroll: HorizontalScrollView? = null
+    private var playlistChipsRow: LinearLayout? = null
     private var sortMode = SongSortMode.TITLE_ASC
     private var activeQueueFilter: QueueFilter? = null
     private var renderedQueueRevision = -1
@@ -3404,6 +3454,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         loadFavoritesFromPrefs()
+        loadPlaylistsFromPrefs()
         loadSortModeFromPrefs()
         DownloadState.loadSavedQueue(applicationContext)
 
@@ -3529,6 +3580,7 @@ class MainActivity : AppCompatActivity() {
         btnSortSongs = findViewById(R.id.btnSortSongs)
         ivSortIcon = findViewById(R.id.ivSortIcon)
         tvSortLabel = findViewById(R.id.tvSortLabel)
+        attachPlaylistBarToPlayerPage()
         rvSongs = findViewById(R.id.rvSongs)
         emptySongsView = findViewById(R.id.emptySongsView)
         ivEmptySongsIcon = findViewById(R.id.ivEmptySongsIcon)
@@ -3656,6 +3708,9 @@ class MainActivity : AppCompatActivity() {
                 hapticConfirm(heartView)
                 val added = toggleFavorite(song)
                 if (added) animateHeartPop(heartView)
+            },
+            onSongLongClick = { song, _ ->
+                showAddSongToPlaylistSheet(song)
             }
         )
         rvSongs.adapter = songAdapter
@@ -4825,6 +4880,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun showPlayerOverflowSheet() {
         val items = listOf(
+            SheetAction(LucideIcon.FOLDER, "Yeni liste oluştur", "Örneğin Spor Şarkıları gibi özel liste aç", highlighted = true) {
+                showCreatePlaylistDialog()
+            },
+            SheetAction(LucideIcon.MUSIC, "Listeleri yönet", "Mevcut listeleri görüntüle, adını değiştir veya sil") {
+                showManagePlaylistsSheet()
+            },
             SheetAction(LucideIcon.FOLDER, "Klasör seç", "Müzik taranacak klasörü değiştir") {
                 folderPickerLauncher.launch(null)
             },
@@ -5464,10 +5525,17 @@ class MainActivity : AppCompatActivity() {
         animateList: Boolean = false
     ) {
         val q = query.trim().lowercase(turkishLocale)
-        val baseList = if (showFavoritesOnly) {
-            allSongs.filter { isFavorite(it) }
+        val activePl = selectedPlaylistName
+        val playlistFiltered = if (activePl != null) {
+            val keys = playlistsMap[activePl].orEmpty()
+            allSongs.filter { keys.contains(it.key) }
         } else {
             allSongs
+        }
+        val baseList = if (showFavoritesOnly) {
+            playlistFiltered.filter { isFavorite(it) }
+        } else {
+            playlistFiltered
         }
 
         val searched = if (q.isEmpty()) {
@@ -5496,7 +5564,8 @@ class MainActivity : AppCompatActivity() {
             MusicPlayerState.activePlaylist = filteredSongs.toList()
         }
 
-        tvSongCount.text = "${filteredSongs.size} Şarkı"
+        renderPlaylistChips()
+        tvSongCount.text = if (activePl != null) "$activePl • ${filteredSongs.size} Şarkı" else "${filteredSongs.size} Şarkı"
         songAdapter.submitList(filteredSongs.toList())
 
         // A-Z hızlı kaydırma sadece alfabetik sıralamalarda ve en az 10 şarkı varken görünür
@@ -5518,6 +5587,7 @@ class MainActivity : AppCompatActivity() {
             tvEmptySongs.text = when {
                 q.isNotEmpty() -> "Aramanızla eşleşen şarkı bulunamadı."
                 showFavoritesOnly -> "Henüz favori şarkınız yok; kalp simgesine dokunarak ekleyebilirsiniz."
+                activePl != null -> "\"$activePl\" listesinde henüz şarkı yok. Şarkılara uzun basarak bu listeye ekleyebilirsin."
                 else -> "Bu klasörde henüz müzik bulunmuyor; üst menüden klasör seçebilirsiniz."
             }
         } else {
@@ -5689,6 +5759,301 @@ class MainActivity : AppCompatActivity() {
                 setStroke(dp(1f).toInt(), strokeColor)
             }
         }
+    }
+
+    private fun attachPlaylistBarToPlayerPage() {
+        val parent = rvSongs.parent as? ViewGroup ?: return
+        val idx = parent.indexOfChild(rvSongs)
+        if (idx < 0) return
+
+        val scroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(2f).toInt()
+                bottomMargin = dp(6f).toInt()
+            }
+            setPadding(dp(16f).toInt(), 0, dp(16f).toInt(), 0)
+        }
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        scroll.addView(row)
+        parent.addView(scroll, idx)
+        playlistBarScroll = scroll
+        playlistChipsRow = row
+        renderPlaylistChips()
+    }
+
+    private fun renderPlaylistChips() {
+        val row = playlistChipsRow ?: return
+        row.removeAllViews()
+
+        // "+ Liste" butonu
+        val btnNew = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12f).toInt(), dp(6f).toInt(), dp(12f).toInt(), dp(6f).toInt())
+            background = createCardDrawable(AppColors.BG_CARD, AppColors.BORDER_SUBTLE, 999f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = dp(8f).toInt()
+            }
+            setOnClickListener { showCreatePlaylistDialog() }
+        }
+        val tvNew = TextView(this).apply {
+            text = "+ Liste"
+            textSize = 12f
+            setTextColor(AppColors.TEXT_PRIMARY)
+            AppTypography.applyWeight(this, 600)
+        }
+        btnNew.addView(tvNew)
+        row.addView(btnNew)
+
+        // Kullanıcı listeleri
+        playlistsMap.keys.forEach { plName ->
+            val isSelected = selectedPlaylistName == plName
+            val count = playlistsMap[plName]?.size ?: 0
+            val chip = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12f).toInt(), dp(6f).toInt(), dp(12f).toInt(), dp(6f).toInt())
+                background = if (isSelected) {
+                    createCardDrawable(AppColors.ACCENT_GREEN_PILL, AppColors.ACCENT_GREEN_BORDER, 999f)
+                } else {
+                    createCardDrawable(AppColors.BG_CARD, AppColors.BORDER_SUBTLE, 999f)
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    marginEnd = dp(8f).toInt()
+                }
+                setOnClickListener {
+                    selectedPlaylistName = if (isSelected) null else plName
+                    filterAndRenderSongs(etSearchSong.text?.toString().orEmpty(), animateList = true)
+                }
+                setOnLongClickListener {
+                    showPlaylistOptionsDialog(plName)
+                    true
+                }
+            }
+
+            val ivIcon = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(13f).toInt(), dp(13f).toInt()).apply {
+                    marginEnd = dp(5f).toInt()
+                }
+                setImageDrawable(
+                    LucideDrawable(
+                        LucideIcon.MUSIC,
+                        if (isSelected) AppColors.ACCENT_GREEN else AppColors.TEXT_SECONDARY,
+                        1.9f
+                    )
+                )
+            }
+
+            val tvLabel = TextView(this).apply {
+                text = "$plName ($count)"
+                textSize = 12f
+                setTextColor(if (isSelected) AppColors.ACCENT_GREEN else AppColors.TEXT_SECONDARY)
+                AppTypography.applyWeight(this, if (isSelected) 600 else 500)
+                AppTypography.applyTabular(this)
+            }
+
+            chip.addView(ivIcon)
+            chip.addView(tvLabel)
+            row.addView(chip)
+        }
+    }
+
+    private fun loadPlaylistsFromPrefs() {
+        playlistsMap.clear()
+        val raw = getSharedPreferences("player_prefs", Context.MODE_PRIVATE)
+            .getString("user_playlists_json", null) ?: return
+        try {
+            val obj = JSONObject(raw)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val name = keys.next().trim()
+                if (name.isBlank()) continue
+                val arr = obj.optJSONArray(name) ?: JSONArray()
+                val set = linkedSetOf<String>()
+                for (i in 0 until arr.length()) {
+                    val k = arr.optString(i, "")
+                    if (k.isNotBlank()) set.add(k)
+                }
+                playlistsMap[name] = set
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun savePlaylistsToPrefs() {
+        val obj = JSONObject()
+        playlistsMap.forEach { (name, set) ->
+            val arr = JSONArray()
+            set.forEach { arr.put(it) }
+            obj.put(name, arr)
+        }
+        getSharedPreferences("player_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("user_playlists_json", obj.toString())
+            .apply()
+    }
+
+    private fun showCreatePlaylistDialog(onCreated: ((String) -> Unit)? = null) {
+        val input = EditText(this).apply {
+            hint = "Örn: Spor Şarkıları"
+            setHintTextColor(AppColors.TEXT_DISABLED)
+            setTextColor(AppColors.TEXT_PRIMARY)
+            textSize = 14f
+            singleLine = true
+            setPadding(dp(14f).toInt(), dp(12f).toInt(), dp(14f).toInt(), dp(12f).toInt())
+            background = createCardDrawable(AppColors.BG_PRIMARY, AppColors.BORDER_ELEVATED, 12f)
+        }
+
+        val wrapper = FrameLayout(this).apply {
+            setPadding(dp(20f).toInt(), dp(12f).toInt(), dp(20f).toInt(), dp(4f).toInt())
+            addView(input)
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Yeni Liste Oluştur")
+            .setView(wrapper)
+            .setPositiveButton("Oluştur") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isEmpty()) {
+                    Toast.makeText(this, "Lütfen bir liste adı girin.", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                if (!playlistsMap.containsKey(name)) {
+                    playlistsMap[name] = linkedSetOf()
+                    savePlaylistsToPrefs()
+                }
+                renderPlaylistChips()
+                Toast.makeText(this, "\"$name\" listesi oluşturuldu.", Toast.LENGTH_SHORT).show()
+                onCreated?.invoke(name)
+            }
+            .setNegativeButton("İptal", null)
+            .create()
+
+        dialog.window?.setBackgroundDrawable(createCardDrawable(AppColors.BG_CARD, AppColors.BORDER_SUBTLE, 16f))
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(AppColors.ACCENT_GREEN)
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(AppColors.TEXT_SECONDARY)
+    }
+
+    private fun showAddSongToPlaylistSheet(song: SongItem) {
+        val actions = mutableListOf<SheetAction>()
+
+        actions.add(
+            SheetAction(
+                LucideIcon.FOLDER,
+                "Yeni liste oluştur ve ekle",
+                "Yeni bir liste açıp \"${song.title}\" parçasını içine ekle",
+                highlighted = true
+            ) {
+                showCreatePlaylistDialog { newName ->
+                    playlistsMap.getOrPut(newName) { linkedSetOf() }.add(song.key)
+                    savePlaylistsToPrefs()
+                    renderPlaylistChips()
+                    Toast.makeText(this, "\"$newName\" listesine eklendi.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+
+        playlistsMap.keys.forEach { plName ->
+            val inList = playlistsMap[plName]?.contains(song.key) == true
+            actions.add(
+                SheetAction(
+                    if (inList) LucideIcon.CHECK_CIRCLE else LucideIcon.MUSIC,
+                    plName,
+                    if (inList) "Bu listede ekli • Çıkarmak için dokun" else "Bu listeye ekle",
+                    highlighted = inList
+                ) {
+                    val set = playlistsMap.getOrPut(plName) { linkedSetOf() }
+                    if (inList) {
+                        set.remove(song.key)
+                        Toast.makeText(this, "\"$plName\" listesinden çıkarıldı.", Toast.LENGTH_SHORT).show()
+                    } else {
+                        set.add(song.key)
+                        Toast.makeText(this, "\"$plName\" listesine eklendi.", Toast.LENGTH_SHORT).show()
+                    }
+                    savePlaylistsToPrefs()
+                    filterAndRenderSongs(etSearchSong.text?.toString().orEmpty())
+                }
+            )
+        }
+
+        showDarkBottomSheet(song.title, actions)
+    }
+
+    private fun showManagePlaylistsSheet() {
+        if (playlistsMap.isEmpty()) {
+            showCreatePlaylistDialog()
+            return
+        }
+        val actions = mutableListOf<SheetAction>(
+            SheetAction(LucideIcon.FOLDER, "Yeni liste oluştur", "Yeni liste adı gir", highlighted = true) {
+                showCreatePlaylistDialog()
+            }
+        )
+        playlistsMap.forEach { (plName, set) ->
+            actions.add(
+                SheetAction(
+                    LucideIcon.MUSIC,
+                    "$plName (${set.size} şarkı)",
+                    "Listeyi açmak veya silmek için dokun",
+                    highlighted = selectedPlaylistName == plName
+                ) {
+                    showPlaylistOptionsDialog(plName)
+                }
+            )
+        }
+        showDarkBottomSheet("Listelerim", actions)
+    }
+
+    private fun showPlaylistOptionsDialog(plName: String) {
+        val count = playlistsMap[plName]?.size ?: 0
+        showDarkBottomSheet(
+            plName,
+            listOf(
+                SheetAction(
+                    LucideIcon.PLAY,
+                    "Listeyi görüntüle ($count şarkı)",
+                    "Ana ekranda yalnızca bu listedeki şarkıları göster",
+                    highlighted = true
+                ) {
+                    selectedPlaylistName = plName
+                    filterAndRenderSongs(etSearchSong.text?.toString().orEmpty(), animateList = true)
+                },
+                SheetAction(
+                    LucideIcon.TRASH,
+                    "Listeyi sil",
+                    "\" $plName \" listesini kaldır (şarkılar silinmez)"
+                ) {
+                    playlistsMap.remove(plName)
+                    if (selectedPlaylistName == plName) {
+                        selectedPlaylistName = null
+                    }
+                    savePlaylistsToPrefs()
+                    filterAndRenderSongs(etSearchSong.text?.toString().orEmpty(), animateList = true)
+                    Toast.makeText(this, "\"$plName\" listesi silindi.", Toast.LENGTH_SHORT).show()
+                }
+            )
+        )
     }
 
     private fun dp(value: Float): Float = value * resources.displayMetrics.density
