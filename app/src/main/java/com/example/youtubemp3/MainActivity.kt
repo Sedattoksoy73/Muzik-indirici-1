@@ -3580,8 +3580,8 @@ class MainActivity : AppCompatActivity() {
         btnSortSongs = findViewById(R.id.btnSortSongs)
         ivSortIcon = findViewById(R.id.ivSortIcon)
         tvSortLabel = findViewById(R.id.tvSortLabel)
-        attachPlaylistBarToPlayerPage()
         rvSongs = findViewById(R.id.rvSongs)
+        attachPlaylistBarToPlayerPage()
         emptySongsView = findViewById(R.id.emptySongsView)
         ivEmptySongsIcon = findViewById(R.id.ivEmptySongsIcon)
         tvEmptySongs = findViewById(R.id.tvEmptySongs)
@@ -5919,7 +5919,7 @@ class MainActivity : AppCompatActivity() {
             setHintTextColor(AppColors.TEXT_DISABLED)
             setTextColor(AppColors.TEXT_PRIMARY)
             textSize = 14f
-            singleLine = true
+            setSingleLine(true)
             setPadding(dp(14f).toInt(), dp(12f).toInt(), dp(14f).toInt(), dp(12f).toInt())
             background = createCardDrawable(AppColors.BG_PRIMARY, AppColors.BORDER_ELEVATED, 12f)
         }
