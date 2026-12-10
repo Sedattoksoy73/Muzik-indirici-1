@@ -84,6 +84,9 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
 import java.text.Collator
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -2096,21 +2099,28 @@ class DownloadService : Service() {
                 updateNotificationImmediate(headerText, 0, indeterminate = false)
 
                 try {
-                    val clientProfiles = listOf(
-                        "android_vr,android",
-                        "ios,tv_embedded"
+                    val profiles = listOf(
+                        Triple("android_vr", "youtube:player_client=android_vr,android_sdkless", "bestaudio/best"),
+                        Triple("tv/safari", "youtube:player_client=tv,web_safari", "bestaudio*/best/b"),
+                        Triple("ios/mweb", "youtube:player_client=ios,mweb;formats=missing_pot", "bestaudio*/best/b"),
+                        Triple("varsayılan", "youtube:formats=missing_pot", "bestaudio*/best/b")
                     )
                     var lastException: Exception? = null
                     var executedOk = false
 
-                    for (attemptIdx in clientProfiles.indices) {
+                    for (attemptIdx in profiles.indices) {
                         if (DownloadState.isPaused || DownloadState.isCancelled) break
-                        val clients = clientProfiles[attemptIdx]
+                        val (profileName, extractorArgs, formatSelector) = profiles[attemptIdx]
                         if (attemptIdx > 0) {
-                            DownloadState.notifyUi(0, "Alternatif istemciyle deneniyor: ${item.title}")
+                            DownloadState.notifyUi(0, "Alternatif profil ($profileName) deneniyor: ${item.title}")
                         }
                         try {
-                            val request = buildTrackDownloadRequest(item.url, downloadDir, clients)
+                            val request = buildTrackDownloadRequest(
+                                itemUrl = item.url,
+                                downloadDir = downloadDir,
+                                extractorArgs = extractorArgs,
+                                formatSelector = formatSelector
+                            )
                             YoutubeDL.getInstance().execute(request, PROCESS_ID_DOWNLOAD) { progress, _, _ ->
                                 if (DownloadState.isPaused || DownloadState.isCancelled) return@execute
                                 val pct = if (progress >= 0f) progress.toInt().coerceIn(0, 100) else DownloadState.activeItemProgress
@@ -2233,13 +2243,16 @@ class DownloadService : Service() {
     private fun buildTrackDownloadRequest(
         itemUrl: String,
         downloadDir: File,
-        playerClients: String
+        extractorArgs: String?,
+        formatSelector: String
     ): YoutubeDLRequest {
         return YoutubeDLRequest(itemUrl).apply {
             addOption("-o", "${downloadDir.absolutePath}/%(title)s.%(ext)s")
             addOption("--no-playlist")
-            addOption("--extractor-args", "youtube:player_client=$playerClients")
-            addOption("-f", "bestaudio/best")
+            if (!extractorArgs.isNullOrBlank()) {
+                addOption("--extractor-args", extractorArgs)
+            }
+            addOption("-f", formatSelector)
             addOption("-x")
             addOption("--audio-format", "mp3")
             addOption("--audio-quality", "0")
@@ -3312,11 +3325,28 @@ class MainActivity : AppCompatActivity() {
             onRowClick = { realIndex, item ->
                 hapticTick(rvQueue)
                 if (item.status == QueueStatus.FAILED) {
-                    if (DownloadState.retrySingleItem(applicationContext, realIndex)) {
-                        Toast.makeText(this, "Tekrar sıraya alındı: ${item.title}", Toast.LENGTH_SHORT).show()
-                        renderQueueUi(force = true)
-                        if (!DownloadState.isDownloading) startResumeService()
-                    }
+                    val errReason = item.note.ifBlank { "Bilinmeyen indirme hatası" }
+                    showDarkBottomSheet(
+                        item.title,
+                        listOf(
+                            SheetAction(
+                                LucideIcon.ALERT_CIRCLE,
+                                "Hata nedeni",
+                                errReason
+                            ) {},
+                            SheetAction(
+                                LucideIcon.ROTATE_CCW,
+                                "Tekrar dene",
+                                "Bu parçayı tekrar indirme sırasına ekle",
+                                highlighted = true
+                            ) {
+                                if (DownloadState.retrySingleItem(applicationContext, realIndex)) {
+                                    renderQueueUi(force = true)
+                                    if (!DownloadState.isDownloading) startResumeService()
+                                }
+                            }
+                        )
+                    )
                 } else if (item.note.isNotBlank()) {
                     Toast.makeText(this, "${item.title}: ${item.note}", Toast.LENGTH_SHORT).show()
                 }
@@ -4643,10 +4673,10 @@ class MainActivity : AppCompatActivity() {
             retriever.setDataSource(this, uri)
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
                 ?.takeIf { it.isNotBlank() }
-                ?.let { title = it }
+                ?.let { title = fixUtf8Mojibake(it) }
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
                 ?.takeIf { it.isNotBlank() }
-                ?.let { artist = it }
+                ?.let { artist = fixUtf8Mojibake(it) }
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull()
                 ?.let { durationMs = it }
@@ -4673,6 +4703,57 @@ class MainActivity : AppCompatActivity() {
 
         val stableKey = fileName.lowercase(Locale.ROOT)
         return SongItem(stableKey, title, artist, durationMs, dateAddedMs, uri, thumb)
+    }
+
+    private fun fixUtf8Mojibake(input: String): String {
+        if (!input.any { it == 'Ã' || it == 'Ä' || it == 'Å' || it == 'â' }) {
+            return input
+        }
+        val bytes = ByteArray(input.length)
+        for (i in input.indices) {
+            val code = input[i].code
+            val mapped = when {
+                code <= 0xFF -> code
+                code == 0x20AC -> 0x80
+                code == 0x201A -> 0x82
+                code == 0x0192 -> 0x83
+                code == 0x201E -> 0x84
+                code == 0x2026 -> 0x85
+                code == 0x2020 -> 0x86
+                code == 0x2021 -> 0x87
+                code == 0x02C6 -> 0x88
+                code == 0x2030 -> 0x89
+                code == 0x0160 -> 0x8A
+                code == 0x2039 -> 0x8B
+                code == 0x0152 -> 0x8C
+                code == 0x017D -> 0x8E
+                code == 0x2018 -> 0x91
+                code == 0x2019 -> 0x92
+                code == 0x201C -> 0x93
+                code == 0x201D -> 0x94
+                code == 0x2022 -> 0x95
+                code == 0x2013 -> 0x96
+                code == 0x2014 -> 0x97
+                code == 0x02DC -> 0x98
+                code == 0x2122 -> 0x99
+                code == 0x0161 -> 0x9A
+                code == 0x203A -> 0x9B
+                code == 0x0153 -> 0x9C
+                code == 0x017E -> 0x9E
+                code == 0x0178 -> 0x9F
+                else -> return input
+            }
+            bytes[i] = mapped.toByte()
+        }
+        return try {
+            val decoder = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+            val decoded = decoder.decode(ByteBuffer.wrap(bytes)).toString()
+            if (decoded.length < input.length) decoded else input
+        } catch (_: Exception) {
+            input
+        }
     }
 
     private fun filterAndRenderSongs(
