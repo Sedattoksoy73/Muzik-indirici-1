@@ -162,6 +162,12 @@ class MainActivity : AppCompatActivity() {
         setupPlayerControls()
         requestAudioPermissionIfNeeded()
         loadSongsFromSelectedFolder()
+
+        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            intent.getStringExtra(Intent.EXTRA_TEXT)?.let { sharedText ->
+                etUrl.setText(sharedText.trim())
+            }
+        }
     }
 
     private fun bindViews() {
@@ -294,8 +300,7 @@ class MainActivity : AppCompatActivity() {
         if (!downloadDir.exists()) downloadDir.mkdirs()
 
         progressBar.progress = 0
-        appendLog("Bağlantı çözümleniyor:
-$url")
+        appendLog("Bağlantı çözümleniyor:\n$url")
 
         thread {
             try {
@@ -324,8 +329,7 @@ $url")
 
                 runOnUiThread {
                     progressBar.progress = 100
-                    tvLog.text = "Tamamlandı!
-Konum: Download/BenimMuziklerim"
+                    tvLog.text = "Tamamlandı!\nKonum: Download/BenimMuziklerim"
                     loadSongsFromSelectedFolder()
                 }
             } catch (e: Exception) {
@@ -613,7 +617,7 @@ Konum: Download/BenimMuziklerim"
 
             val tvIndex = TextView(this).apply {
                 text = if (isPlayingThis) "▶" else "${index + 1}"
-                textSize = 13sp
+                textSize = 13f
                 gravity = Gravity.CENTER
                 setTextColor(
                     if (isPlayingThis) Color.parseColor("#1ED760") else Color.parseColor("#6B7280")
@@ -631,7 +635,7 @@ Konum: Download/BenimMuziklerim"
 
             val tvTitle = TextView(this).apply {
                 text = song.title
-                textSize = 14sp
+                textSize = 14f
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 setTypeface(null, if (isPlayingThis) Typeface.BOLD else Typeface.NORMAL)
@@ -642,7 +646,7 @@ Konum: Download/BenimMuziklerim"
 
             val tvSub = TextView(this).apply {
                 text = song.artist
-                textSize = 12sp
+                textSize = 12f
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 setTextColor(Color.parseColor("#9CA3AF"))
@@ -650,7 +654,7 @@ Konum: Download/BenimMuziklerim"
 
             val tvDur = TextView(this).apply {
                 text = if (song.durationMs > 0) formatDuration(song.durationMs) else "--:--"
-                textSize = 12sp
+                textSize = 12f
                 setTextColor(Color.parseColor("#9CA3AF"))
             }
 
