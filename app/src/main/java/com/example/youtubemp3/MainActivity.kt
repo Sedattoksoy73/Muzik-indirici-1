@@ -5788,12 +5788,14 @@ class MainActivity : AppCompatActivity() {
         val btn = ImageView(this).apply {
             val sizePx = dp(40f).toInt()
             layoutParams = LinearLayout.LayoutParams(sizePx, sizePx).apply {
+                gravity = Gravity.CENTER_VERTICAL
                 marginEnd = dp(4f).toInt()
             }
             val pad = dp(8f).toInt()
             setPadding(pad, pad, pad, pad)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             contentDescription = "Listeye ekle"
+            visibility = View.VISIBLE
             setImageDrawable(LucideDrawable(LucideIcon.LIST_PLUS, AppColors.TEXT_SECONDARY, 2.0f))
             setOnClickListener {
                 val song = MusicPlayerState.currentSong
@@ -5810,19 +5812,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun attachPlaylistBarToPlayerPage() {
-        val parent = rvSongs.parent as? ViewGroup ?: return
-        val idx = parent.indexOfChild(rvSongs)
+        val listContainer = rvSongs.parent as? View ?: return
+        val idx = pagePlayer.indexOfChild(listContainer)
         if (idx < 0) return
 
         val scroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
+            clipToPadding = false
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = dp(2f).toInt()
-                bottomMargin = dp(6f).toInt()
+                topMargin = dp(6f).toInt()
+                bottomMargin = dp(8f).toInt()
             }
             setPadding(dp(16f).toInt(), 0, dp(16f).toInt(), 0)
         }
@@ -5837,7 +5840,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         scroll.addView(row)
-        parent.addView(scroll, idx)
+        pagePlayer.addView(scroll, idx)
         playlistBarScroll = scroll
         playlistChipsRow = row
         renderPlaylistChips()
