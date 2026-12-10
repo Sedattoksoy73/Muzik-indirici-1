@@ -3118,7 +3118,7 @@ class SearchResultAdapter(
         AppTypography.applyWeight(holder.tvActionLabel, 600)
 
         val clickHandler = View.OnClickListener {
-            onDownloadClick(holder.bindingAdapterPosition, item)
+            onDownloadClick(holder.adapterPosition, item)
         }
         holder.btnAction.setOnClickListener(clickHandler)
         holder.root.setOnClickListener(clickHandler)
