@@ -11,117 +11,236 @@
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <!-- SAYFA 1: YOUTUBE & YT MUSIC İNDİRİCİ -->
+        <!-- SAYFA 1: YOUTUBE & YT MUSIC İNDİRİCİ + CANLI KUYRUK -->
         <LinearLayout
             android:id="@+id/pageDownloader"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:orientation="vertical"
-            android:padding="20dp"
+            android:paddingHorizontal="18dp"
+            android:paddingTop="16dp"
+            android:paddingBottom="8dp"
             android:visibility="visible">
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-medium"
-                android:text="YouTube &amp; YT Music"
-                android:textColor="#F5F6F8"
-                android:textSize="24sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:layout_marginBottom="18dp"
-                android:text="Şarkı veya oynatma listesi bağlantısını yapıştırıp MP3 olarak indirin"
-                android:textColor="#9CA3AF"
-                android:textSize="13sp" />
-
-            <EditText
-                android:id="@+id/etUrl"
-                android:layout_width="match_parent"
-                android:layout_height="52dp"
-                android:background="#15171C"
-                android:hint="https://music.youtube.com/playlist?list=..."
-                android:inputType="textUri"
-                android:paddingHorizontal="16dp"
-                android:singleLine="true"
-                android:textColor="#F5F6F8"
-                android:textColorHint="#6B7280"
-                android:textSize="14sp" />
-
+            <!-- Üst Başlık ve Motor Güncelle Butonu -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-medium"
+                        android:text="YouTube &amp; YT Music"
+                        android:textColor="#F5F6F8"
+                        android:textSize="21sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="Liste veya şarkı ekle, kuyruktan canlı takip et"
+                        android:textColor="#9CA3AF"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <Button
+                    android:id="@+id/btnUpdate"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:backgroundTint="#1F222A"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="12dp"
+                    android:text="Nightly Güncelle"
+                    android:textAllCaps="false"
+                    android:textColor="#1ED760"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- Link Giriş Kutusu -->
+            <EditText
+                android:id="@+id/etUrl"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="12dp"
+                android:hint="https://music.youtube.com/playlist?list=..."
+                android:inputType="textUri"
+                android:paddingHorizontal="14dp"
+                android:singleLine="true"
+                android:textColor="#F5F6F8"
+                android:textColorHint="#6B7280"
+                android:textSize="13sp" />
+
+            <!-- Kontrol Butonları: Ekle & İndir, Duraklat/Devam Et, İptal -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
                 android:orientation="horizontal">
 
                 <Button
                     android:id="@+id/btnDownload"
                     android:layout_width="0dp"
-                    android:layout_height="50dp"
-                    android:layout_marginEnd="8dp"
-                    android:layout_weight="2"
+                    android:layout_height="46dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1.3"
                     android:backgroundTint="#1ED760"
                     android:fontFamily="sans-serif-medium"
+                    android:paddingHorizontal="8dp"
                     android:text="MP3 İNDİR"
                     android:textColor="#0B0C0E"
-                    android:textSize="14sp"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnPauseResume"
+                    android:layout_width="0dp"
+                    android:layout_height="46dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1.15"
+                    android:backgroundTint="#252A34"
+                    android:paddingHorizontal="6dp"
+                    android:text="DURAKLAT"
+                    android:textColor="#F5F6F8"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
 
                 <Button
                     android:id="@+id/btnCancel"
                     android:layout_width="0dp"
-                    android:layout_height="50dp"
-                    android:layout_weight="1"
-                    android:backgroundTint="#1F222A"
+                    android:layout_height="46dp"
+                    android:layout_weight="0.8"
+                    android:backgroundTint="#2A1C1E"
+                    android:paddingHorizontal="6dp"
                     android:text="İPTAL"
-                    android:textColor="#F5F6F8"
-                    android:textSize="13sp" />
+                    android:textColor="#F87171"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
             </LinearLayout>
 
+            <!-- İlerleme Çubuğu ve Durum Satırı -->
             <ProgressBar
                 android:id="@+id/progressBar"
                 style="?android:attr/progressBarStyleHorizontal"
                 android:layout_width="match_parent"
                 android:layout_height="6dp"
-                android:layout_marginTop="14dp"
+                android:layout_marginTop="10dp"
                 android:max="100"
                 android:progress="0"
                 android:progressTint="#1ED760" />
 
-            <Button
-                android:id="@+id/btnUpdate"
+            <TextView
+                android:id="@+id/tvLog"
                 android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:layout_marginTop="12dp"
-                android:backgroundTint="#1F222A"
-                android:text="YT-DLP MOTORUNU GÜNCELLE"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:ellipsize="end"
+                android:fontFamily="monospace"
+                android:lineSpacingExtra="2dp"
+                android:maxLines="3"
+                android:padding="10dp"
+                android:text="Hazır. İndirilenler Download/BenimMuziklerim klasörüne kaydedilir."
                 android:textColor="#D1D5DB"
-                android:textSize="12sp" />
+                android:textSize="11sp" />
 
-            <ScrollView
+            <!-- Kuyruk Özet Başlığı ve Kuyruk Aksiyonları -->
+            <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="0dp"
-                android:layout_marginTop="14dp"
-                android:layout_weight="1"
-                android:background="#15171C"
-                android:padding="14dp">
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-medium"
+                        android:text="İndirme Kuyruğu"
+                        android:textColor="#F5F6F8"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvQueueStats"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="Kuyruk boş"
+                        android:textColor="#9CA3AF"
+                        android:textSize="11sp" />
+                </LinearLayout>
 
                 <TextView
-                    android:id="@+id/tvLog"
+                    android:id="@+id/btnRetryFailed"
+                    android:layout_width="wrap_content"
+                    android:layout_height="30dp"
+                    android:layout_marginEnd="6dp"
+                    android:gravity="center"
+                    android:paddingHorizontal="10dp"
+                    android:text="Hatalıları Dene"
+                    android:textColor="#FBBF24"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/btnClearQueue"
+                    android:layout_width="wrap_content"
+                    android:layout_height="30dp"
+                    android:gravity="center"
+                    android:paddingHorizontal="10dp"
+                    android:text="Temizle"
+                    android:textColor="#9CA3AF"
+                    android:textSize="11sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <!-- Kuyruk Şarkı Listesi -->
+            <ScrollView
+                android:id="@+id/queueScrollView"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginTop="8dp"
+                android:layout_weight="1"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/queueListContainer"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:lineSpacingExtra="3dp"
-                    android:text="Hazır. İndirilenler Download/BenimMuziklerim klasörüne kaydedilir."
-                    android:textColor="#D1D5DB"
-                    android:textSize="12sp" />
+                    android:orientation="vertical"
+                    android:paddingBottom="10dp">
+
+                    <TextView
+                        android:id="@+id/tvEmptyQueue"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center"
+                        android:paddingVertical="32dp"
+                        android:text="Bir YouTube veya YT Music oynatma listesi yapıştırın.\nTüm şarkılar burada sıralanır, inenler ve kalanlar anlık görünür.\nTekrarlanan şarkılar otomatik atlanır."
+                        android:textColor="#6B7280"
+                        android:textSize="12sp" />
+                </LinearLayout>
             </ScrollView>
         </LinearLayout>
 
-        <!-- SAYFA 2: PREMİUM MÜZİK ÇALAR -->
+        <!-- SAYFA 2: PREMİUM MÜZİK ÇALAR + FAVORİLER -->
         <LinearLayout
             android:id="@+id/pagePlayer"
             android:layout_width="match_parent"
@@ -193,9 +312,9 @@
                 android:id="@+id/cardNowPlaying"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
+                android:layout_marginTop="12dp"
                 android:orientation="vertical"
-                android:padding="16dp">
+                android:padding="14dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -205,8 +324,8 @@
 
                     <!-- Albüm Kapağı -->
                     <FrameLayout
-                        android:layout_width="68dp"
-                        android:layout_height="68dp">
+                        android:layout_width="64dp"
+                        android:layout_height="64dp">
 
                         <ImageView
                             android:id="@+id/ivAlbumArt"
@@ -221,14 +340,15 @@
                             android:gravity="center"
                             android:text="♫"
                             android:textColor="#1ED760"
-                            android:textSize="28sp" />
+                            android:textSize="26sp" />
                     </FrameLayout>
 
                     <!-- Şarkı Adı ve Sanatçı -->
                     <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="14dp"
+                        android:layout_marginStart="12dp"
+                        android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:orientation="vertical">
 
@@ -244,7 +364,7 @@
                             android:singleLine="true"
                             android:text="Şarkı Seçilmedi"
                             android:textColor="#F5F6F8"
-                            android:textSize="16sp"
+                            android:textSize="15sp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -256,17 +376,27 @@
                             android:singleLine="true"
                             android:text="Listeden bir parça seçin"
                             android:textColor="#9CA3AF"
-                            android:textSize="13sp" />
+                            android:textSize="12sp" />
 
                         <TextView
                             android:id="@+id/tvTrackIndex"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
+                            android:layout_marginTop="3dp"
                             android:text="0 / 0"
                             android:textColor="#6B7280"
                             android:textSize="11sp" />
                     </LinearLayout>
+
+                    <!-- Şu An Çalan Şarkı Favori Kalp Butonu -->
+                    <TextView
+                        android:id="@+id/btnNowFavorite"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:gravity="center"
+                        android:text="♡"
+                        android:textColor="#9CA3AF"
+                        android:textSize="24sp" />
                 </LinearLayout>
 
                 <!-- Süre Çubuğu (SeekBar) -->
@@ -274,7 +404,7 @@
                     android:id="@+id/seekBar"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
+                    android:layout_marginTop="12dp"
                     android:paddingStart="0dp"
                     android:paddingEnd="0dp"
                     android:progressBackgroundTint="#2D313D"
@@ -309,73 +439,103 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
+                    android:layout_marginTop="8dp"
                     android:gravity="center"
                     android:orientation="horizontal">
 
                     <TextView
                         android:id="@+id/btnShuffle"
-                        android:layout_width="42dp"
-                        android:layout_height="42dp"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
                         android:gravity="center"
                         android:text="🔀"
                         android:textColor="#9CA3AF"
-                        android:textSize="17sp" />
+                        android:textSize="16sp" />
 
                     <TextView
                         android:id="@+id/btnPrev"
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
+                        android:layout_width="46dp"
+                        android:layout_height="46dp"
                         android:layout_marginHorizontal="10dp"
                         android:gravity="center"
                         android:text="⏮"
                         android:textColor="#F5F6F8"
-                        android:textSize="22sp" />
+                        android:textSize="21sp" />
 
                     <TextView
                         android:id="@+id/btnPlayPause"
-                        android:layout_width="56dp"
-                        android:layout_height="56dp"
+                        android:layout_width="54dp"
+                        android:layout_height="54dp"
                         android:layout_marginHorizontal="8dp"
                         android:gravity="center"
                         android:text="▶"
                         android:textColor="#0B0C0E"
-                        android:textSize="22sp"
+                        android:textSize="21sp"
                         android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/btnNext"
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
+                        android:layout_width="46dp"
+                        android:layout_height="46dp"
                         android:layout_marginHorizontal="10dp"
                         android:gravity="center"
                         android:text="⏭"
                         android:textColor="#F5F6F8"
-                        android:textSize="22sp" />
+                        android:textSize="21sp" />
 
                     <TextView
                         android:id="@+id/btnRepeat"
-                        android:layout_width="42dp"
-                        android:layout_height="42dp"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
                         android:gravity="center"
                         android:text="🔁"
                         android:textColor="#9CA3AF"
-                        android:textSize="17sp" />
+                        android:textSize="16sp" />
                 </LinearLayout>
+            </LinearLayout>
+
+            <!-- Tümü / Favoriler Filtre Sekmeleri -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnFilterAll"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="Tümü (0)"
+                    android:textColor="#1ED760"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnFilterFavorites"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="♥ Favoriler (0)"
+                    android:textColor="#9CA3AF"
+                    android:textSize="12sp" />
             </LinearLayout>
 
             <!-- Arama Kutusu ve Şarkı Sayısı -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="8dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
                 <EditText
                     android:id="@+id/etSearchSong"
                     android:layout_width="0dp"
-                    android:layout_height="40dp"
+                    android:layout_height="38dp"
                     android:layout_weight="1"
                     android:hint="Şarkı veya sanatçı ara..."
                     android:inputType="text"
@@ -415,9 +575,8 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:gravity="center"
-                        android:paddingVertical="36dp"
-                        android:text="Bu klasörde henüz müzik bulunamadı.
-Üstten 'Klasör Seç' ile müzik klasörünüzü seçebilirsiniz."
+                        android:paddingVertical="32dp"
+                        android:text="Bu klasörde henüz müzik bulunamadı.\nÜstten 'Klasör Seç' ile müzik klasörünüzü seçebilirsiniz."
                         android:textColor="#6B7280"
                         android:textSize="13sp" />
                 </LinearLayout>
