@@ -2115,9 +2115,10 @@ class DownloadService : Service() {
 
                 try {
                     val profiles = listOf(
-                        Triple("android_vr", "youtube:player_client=android_vr,android_sdkless", "bestaudio/best"),
-                        Triple("tv/safari", "youtube:player_client=tv,web_safari", "bestaudio*/best/b"),
-                        Triple("ios/mweb", "youtube:player_client=ios,mweb;formats=missing_pot", "bestaudio*/best/b"),
+                        Triple("android_vr", "youtube:player_client=android_vr,android_sdkless", "bestaudio*/best/b"),
+                        Triple("tv_embedded", "youtube:player_client=tv_embedded", "bestaudio*/best/b"),
+                        Triple("mweb/ios", "youtube:player_client=mweb,ios;formats=missing_pot", "bestaudio*/best/b"),
+                        Triple("web_safari", "youtube:player_client=web_safari,web_embedded;formats=missing_pot", "bestaudio*/best/b"),
                         Triple("varsayılan", "youtube:formats=missing_pot", "bestaudio*/best/b")
                     )
                     var lastException: Exception? = null
