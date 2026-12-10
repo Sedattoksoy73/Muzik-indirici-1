@@ -1577,7 +1577,7 @@ class DownloadService : Service() {
             ?: lines.last()
 
         val cleaned = errorLine.replace(
-            Regex("(?i)^ERROR:\s*\[[^\]]+\]\s*[A-Za-z0-9_-]{6,15}:\s*"),
+            Regex("(?i)^ERROR:\\s*\\[[^\\]]+\\]\\s*[A-Za-z0-9_-]{6,15}:\\s*"),
             "ERROR: "
         )
         return cleaned.take(160)
